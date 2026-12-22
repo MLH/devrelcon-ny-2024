@@ -2,7 +2,7 @@ import crypto from 'crypto';
 // https://github.com/import-js/eslint-plugin-import/issues/1810
 
 import { getFirestore } from 'firebase-admin/firestore';
-import * as functions from 'firebase-functions';
+import * as functions from 'firebase-functions/v1';
 import fetch from 'node-fetch';
 
 const md5 = (data: string) => crypto.createHash('md5').update(data).digest('hex');

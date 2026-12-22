@@ -20,6 +20,12 @@ Object.defineProperty(window, 'matchMedia', {
   })),
 });
 
+// @material/web >=2.5 calls ElementInternals.setFormValue, which JSDOM doesn't implement.
+Object.defineProperty(ElementInternals.prototype, 'setFormValue', {
+  writable: true,
+  value: jest.fn(),
+});
+
 class MockPointerEvent {}
 
 Object.defineProperty(window, 'PointerEvent', {

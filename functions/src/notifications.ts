@@ -3,8 +3,8 @@
 import { getFirestore } from 'firebase-admin/firestore';
 // https://github.com/import-js/eslint-plugin-import/issues/1810
 
-import { getMessaging, MessagingPayload } from 'firebase-admin/messaging';
-import * as functions from 'firebase-functions';
+import { getMessaging } from 'firebase-admin/messaging';
+import * as functions from 'firebase-functions/v1';
 
 const REMOVE_TOKEN_ERROR = [
   'messaging/invalid-registration-token',
@@ -43,7 +43,7 @@ export const sendGeneralNotification = functions.firestore
     }
     functions.logger.log(`There are ${tokens.length} tokens to send notifications to.`);
 
-    const payload: MessagingPayload = {
+    const payload: { data: Record<string, string> } = {
       data: {
         title: message.title,
         body: message.body,
@@ -56,8 +56,9 @@ export const sendGeneralNotification = functions.firestore
     }
 
     const tokensToRemove = [];
-    const messagingResponse = await getMessaging().sendToDevice(tokens, payload);
-    messagingResponse.results.forEach((result, index) => {
+    // ponytail: sendEachForMulticast caps at 500 tokens per call; chunk if subscribers exceed that
+    const messagingResponse = await getMessaging().sendEachForMulticast({ tokens, ...payload });
+    messagingResponse.responses.forEach((result, index) => {
       const error = result.error;
       if (error) {
         functions.logger.error(`Failure sending notification to ${tokens[index]}`, error);
