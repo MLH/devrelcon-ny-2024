@@ -1,3 +1,4 @@
+import DOMPurify from 'dompurify';
 import { html } from 'lit';
 import { property } from 'lit/decorators.js';
 import { marked } from 'marked';
@@ -18,7 +19,12 @@ export class Markdown extends ThemedElement {
   get document(): DocumentFragment {
     const template = document.createElement('template');
     // Override type as no async extensions are in use
-    template.innerHTML = marked.parse(this.content) as string;
+    template.innerHTML = DOMPurify.sanitize(marked.parse(this.content) as string, {
+      CUSTOM_ELEMENT_HANDLING: { tagNameCheck: /^md-filled-button$/ },
+      // Keeps heading ids like `title` or `location` for TOC anchors. The output only ever lands
+      // in a shadow root, where ids can't clobber `document` properties.
+      SANITIZE_DOM: false,
+    });
     if (hasUnsupportedTags(template.content)) {
       console.warn(`Invalid Markedown contains some of the following tags ${unsupportedHtmlTags}`);
       // TODO: Enable

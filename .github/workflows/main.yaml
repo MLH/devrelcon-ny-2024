@@ -1,5 +1,7 @@
 name: Main
 on: push
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -13,20 +15,16 @@ jobs:
 
     steps:
       - name: Checkout the repo
-        uses: actions/checkout@v6
-
-      - name: Cache node modules
-        uses: actions/cache@v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: ~/.npm
-          key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
-          restore-keys: |
-            ${{ runner.os }}-node-
+          persist-credentials: false
 
       - name: Setup node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version-file: package.json
+          check-latest: true
+          cache: npm
 
       - name: Install dependencies
         run: npm ci
@@ -36,3 +34,23 @@ jobs:
 
       - name: Running ${{ matrix.script-name }}
         run: npm run ${{ matrix.script-name }}
+
+  rules:
+    runs-on: ubuntu-latest
+    name: firestore rules
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+          check-latest: true
+          cache: npm
+      # The Firestore emulator needs Java 21+.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npm run test:rules

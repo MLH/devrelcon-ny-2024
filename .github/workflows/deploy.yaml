@@ -3,19 +3,28 @@ on:
   push:
     branches:
       - main
+permissions:
+  contents: read
+# Two pushes never deploy at the same time.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 22
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+          check-latest: true
       - name: Create temp serviceAccount.json
         run: echo "{}" > serviceAccount.json
       - run: npm ci
       - run: npm run build
-      - uses: w9jds/firebase-action@v15.16.0
+      - uses: w9jds/firebase-action@b0e2d3d72d52c7e16467cde7282c9ddbe11a8aa0 # v15.16.0
         with:
           args: deploy
         env:

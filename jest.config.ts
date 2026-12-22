@@ -10,7 +10,10 @@ const ES_MODULE_DEPENDENCIES = [
   '@lit',
   '@material',
   'firebase',
+  'github-slugger',
   'lit',
+  'marked',
+  'marked-gfm-heading-id',
   'pwa-helpers',
 ].join('|');
 
@@ -44,7 +47,6 @@ const config: InitialOptionsTsJest = {
     {
       displayName: 'Firestore',
       preset: 'ts-jest',
-      setupFilesAfterEnv: ['<rootDir>/__tests__/firestore.setup.ts'],
       testMatch: ['<rootDir>/**/*.rules.test.ts'],
     } as Config.InitialProjectOptions, // InitialProjectOptions thinks `preset` isn't allowed
   ],

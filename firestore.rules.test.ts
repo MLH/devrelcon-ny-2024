@@ -1,123 +1,150 @@
-import { RulesTestContext } from '@firebase/rules-unit-testing';
-import { afterEach, beforeEach, describe, it, jest } from '@jest/globals';
+import { readFileSync } from 'fs';
 import {
-  addDoc,
-  collection,
-  CollectionReference,
+  assertFails,
+  assertSucceeds,
+  initializeTestEnvironment,
+  RulesTestEnvironment,
+} from '@firebase/rules-unit-testing';
+import { afterAll, beforeAll, beforeEach, describe, it } from '@jest/globals';
+import {
+  collectionGroup,
   deleteDoc,
   doc,
-  DocumentReference,
   getDoc,
   getDocs,
-  updateDoc,
+  query,
+  setDoc,
+  Timestamp,
+  where,
 } from 'firebase/firestore';
-import { setupApp, teardownApp } from './__tests__/firestore.setup';
-import { expect } from './__tests__/helpers';
 
-jest.retryTimes(3, { logErrorsBeforeRetry: true });
+// Needs the Firestore emulator: run with `npm run test:rules`. Skipped in a plain `npm test`.
+const describeWithEmulator = process.env['FIRESTORE_EMULATOR_HOST'] ? describe : describe.skip;
 
-// TODO: This test is flaky. It should be fixed.
+describeWithEmulator('firestore rules', () => {
+  let testEnv: RulesTestEnvironment;
 
-describe.skip('firestore', () => {
-  let testEnv: RulesTestContext;
+  const anon = () => testEnv.unauthenticatedContext().firestore();
+  const user = (uid: string) => testEnv.authenticatedContext(uid).firestore();
+  const admin = (verified = true) =>
+    testEnv
+      .authenticatedContext('admin', {
+        email: 'someone@majorleaguehacking.com',
+        email_verified: verified,
+      })
+      .firestore();
 
-  afterEach(async () => {
-    await teardownApp();
-  });
-
-  describe('default rules', () => {
-    let ref: CollectionReference;
-
-    beforeEach(async () => {
-      testEnv = await setupApp();
-      ref = collection(testEnv.firestore(), 'some-nonexistent-collection');
-    });
-
-    it('fail when reading/writing an unauthorized collection', () => {
-      expect(getDocs(ref)).toDeny();
-      expect(addDoc(ref, {})).toDeny();
+  beforeAll(async () => {
+    testEnv = await initializeTestEnvironment({
+      projectId: 'rules-spec',
+      firestore: { rules: readFileSync('firestore.rules', 'utf8') },
     });
   });
 
-  describe('feedback rules', () => {
-    let colRef: CollectionReference;
-    let docRef: DocumentReference;
-    const mockFeedback = {
-      contentRating: 5,
-      styleRating: 5,
-      comment: '',
-    };
-    const mockData = {
-      'sessions/1': {
-        title: 'Awesome Stuff',
-      },
-      'sessions/1/feedback/1': mockFeedback,
-      'sessions/1/feedback/2': mockFeedback,
-    };
-
-    describe('when not authenticated', () => {
-      beforeEach(async () => {
-        testEnv = await setupApp({ data: mockData });
-
-        colRef = collection(testEnv.firestore(), 'sessions/1/feedback');
-        docRef = doc(testEnv.firestore(), 'sessions/1/feedback', '1');
+  beforeEach(async () => {
+    await testEnv.clearFirestore();
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await setDoc(doc(db, 'sessions/1'), { title: 'Awesome Stuff' });
+      await setDoc(doc(db, 'sessions/1/feedback/other'), {
+        contentRating: 5,
+        styleRating: 5,
+        comment: '',
+        userId: 'other',
       });
-
-      // TODO: re-enable once __tests__/firestore.setup.ts is rewritten.
-      // The setup helper does not await withSecurityRulesDisabled and passes
-      // the wrong value to setDoc; fixing those naively trips a Firestore
-      // "settings already started" error from @firebase/rules-unit-testing.
-      // Tracking: needs proper rewrite of setupApp to separate seeding and
-      // context creation against a fresh app instance.
-      // eslint-disable-next-line jest/no-disabled-tests
-      it.skip('fail when reading/writing an unauthorized collection', () => {
-        expect(getDocs(colRef)).toDeny();
-        expect(addDoc(colRef, {})).toDeny();
-        expect(getDoc(docRef)).toDeny();
-        expect(updateDoc(docRef, {})).toDeny();
-        expect(deleteDoc(docRef)).toDeny();
+      await setDoc(doc(db, 'subscribers/aexamplecom'), {
+        email: 'a@example.com',
+        firstName: 'A',
+        lastName: 'B',
       });
+      await setDoc(doc(db, 'config/mailchimp'), { secret: 'x' });
     });
+  });
 
-    describe('when authenticated', () => {
-      let ownDocRef: DocumentReference;
+  afterAll(async () => {
+    await testEnv.cleanup();
+  });
 
-      beforeEach(async () => {
-        testEnv = await setupApp({ userId: '2', data: mockData });
+  it('denies collections without a rule', async () => {
+    await assertFails(getDoc(doc(anon(), 'nope/1')));
+    await assertFails(setDoc(doc(anon(), 'nope/1'), {}));
+  });
 
-        colRef = collection(testEnv.firestore(), 'sessions/1/feedback');
-        docRef = doc(testEnv.firestore(), 'sessions/1/feedback', '1');
-        ownDocRef = doc(testEnv.firestore(), 'sessions/1/feedback', '2');
-      });
+  it('lets anyone read content but only verified MLH admins write it', async () => {
+    await assertSucceeds(getDoc(doc(anon(), 'sessions/1')));
+    await assertFails(setDoc(doc(anon(), 'sessions/2'), { title: 'x' }));
+    await assertFails(setDoc(doc(user('u1'), 'sessions/2'), { title: 'x' }));
+    await assertFails(setDoc(doc(admin(false), 'sessions/2'), { title: 'x' }));
+    await assertSucceeds(setDoc(doc(admin(), 'sessions/2'), { title: 'x' }));
+    await assertFails(getDoc(doc(anon(), 'config/mailchimp')));
+    await assertFails(getDoc(doc(admin(false), 'config/mailchimp')));
+    await assertSucceeds(getDoc(doc(admin(), 'config/mailchimp')));
+  });
 
-      it('fail on other documents', () => {
-        expect(getDocs(colRef)).toDeny();
-        expect(addDoc(colRef, mockFeedback)).toDeny();
-        expect(getDoc(docRef)).toDeny();
-        expect(updateDoc(docRef, {})).toDeny();
-        expect(deleteDoc(docRef)).toDeny();
-      });
+  it('accepts only well-formed subscriber forms and never lets the public read them', async () => {
+    const valid = { email: 'new@example.com', firstName: '', lastName: '' };
+    await assertSucceeds(setDoc(doc(anon(), 'subscribers/newexamplecom'), valid));
+    // Resubmitting the same email is an update.
+    await assertSucceeds(setDoc(doc(anon(), 'subscribers/newexamplecom'), valid));
+    await assertFails(
+      setDoc(doc(anon(), 'subscribers/aexamplecom'), { ...valid, email: 'evil@example.com' }),
+    );
+    await assertFails(setDoc(doc(anon(), 'subscribers/x'), { ...valid, email: 'nope' }));
+    await assertFails(setDoc(doc(anon(), 'subscribers/x'), { ...valid, extra: 1 }));
+    await assertFails(setDoc(doc(anon(), 'subscribers/x'), { email: 'x@example.com' }));
+    await assertFails(
+      setDoc(doc(anon(), 'subscribers/x'), { ...valid, firstName: 'a'.repeat(101) }),
+    );
+    await assertFails(getDoc(doc(anon(), 'subscribers/aexamplecom')));
+    await assertFails(deleteDoc(doc(anon(), 'subscribers/aexamplecom')));
+    await assertSucceeds(getDoc(doc(admin(), 'subscribers/aexamplecom')));
+  });
 
-      it('can interact with own documents', () => {
-        expect(getDoc(ownDocRef)).toAllow();
-        expect(updateDoc(ownDocRef, {})).toAllow();
-        expect(deleteDoc(ownDocRef)).toAllow();
-      });
+  it('accepts only well-formed potential partner forms', async () => {
+    const valid = { email: 'p@example.com', fullName: 'P', companyName: 'Co' };
+    await assertSucceeds(setDoc(doc(anon(), 'potentialPartners/pexamplecom'), valid));
+    await assertFails(setDoc(doc(anon(), 'potentialPartners/x'), { ...valid, extra: 1 }));
+    await assertFails(getDoc(doc(anon(), 'potentialPartners/pexamplecom')));
+  });
 
-      it('data validation', () => {
-        expect(updateDoc(ownDocRef, {})).toAllow();
+  it('validates push tokens', async () => {
+    const valid = { value: true, updatedAt: Timestamp.now() };
+    await assertSucceeds(setDoc(doc(anon(), 'notificationsSubscribers/t1'), valid));
+    await assertSucceeds(getDoc(doc(anon(), 'notificationsSubscribers/t1')));
+    await assertSucceeds(deleteDoc(doc(anon(), 'notificationsSubscribers/t1')));
+    await assertFails(setDoc(doc(anon(), 'notificationsSubscribers/t2'), { ...valid, x: 1 }));
+    await assertFails(getDocs(collectionGroup(anon(), 'notificationsSubscribers')));
 
-        [
-          { contentRating: -1 },
-          { contentRating: 11 },
-          { styleRating: -1 },
-          { styleRating: 11 },
-          { comment: null },
-          { comment: 'c'.repeat(257) },
-        ].forEach((data) => {
-          expect(updateDoc(ownDocRef, data)).toDeny();
-        });
-      });
-    });
+    await assertSucceeds(setDoc(doc(user('u1'), 'notificationsUsers/u1'), { tokens: { t: true } }));
+    await assertSucceeds(getDoc(doc(user('u1'), 'notificationsUsers/u1')));
+    await assertFails(setDoc(doc(user('u1'), 'notificationsUsers/u1'), { tokens: 'nope' }));
+    await assertFails(setDoc(doc(user('u1'), 'notificationsUsers/u2'), { tokens: {} }));
+    await assertFails(getDoc(doc(anon(), 'notificationsUsers/u1')));
+  });
+
+  it('keeps saved sessions private to their owner', async () => {
+    await assertSucceeds(setDoc(doc(user('u1'), 'featuredSessions/u1'), { '1': true }));
+    await assertSucceeds(getDoc(doc(user('u1'), 'featuredSessions/u1')));
+    await assertFails(getDoc(doc(user('u2'), 'featuredSessions/u1')));
+    await assertFails(setDoc(doc(anon(), 'featuredSessions/u1'), { '1': true }));
+  });
+
+  it('validates session feedback and keeps it private to its author', async () => {
+    const valid = { contentRating: 4, styleRating: 5, comment: 'ok', userId: 'u1' };
+    const own = doc(user('u1'), 'sessions/1/feedback/u1');
+    await assertSucceeds(setDoc(own, valid));
+    await assertSucceeds(getDoc(own));
+    await assertSucceeds(
+      getDocs(query(collectionGroup(user('u1'), 'feedback'), where('userId', '==', 'u1'))),
+    );
+    await assertFails(setDoc(own, { ...valid, contentRating: 6 }));
+    await assertFails(setDoc(own, { ...valid, comment: 'c'.repeat(257) }));
+    await assertFails(setDoc(own, { ...valid, userId: 'other' }));
+    await assertFails(setDoc(own, { ...valid, extra: 1 }));
+    await assertFails(setDoc(doc(user('u1'), 'sessions/missing/feedback/u1'), valid));
+    await assertFails(getDoc(doc(user('u1'), 'sessions/1/feedback/other')));
+    await assertFails(setDoc(doc(user('u1'), 'sessions/1/feedback/other'), valid));
+    await assertFails(getDocs(collectionGroup(user('u1'), 'feedback')));
+    await assertSucceeds(deleteDoc(own));
   });
 });
