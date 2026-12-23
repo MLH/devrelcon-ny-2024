@@ -1,20 +1,32 @@
 name: Deploy Preview
 on: pull_request
+permissions:
+  contents: read
 jobs:
   build_and_preview:
+    # Pull requests from forks get no secrets.
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 22
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+          check-latest: true
       - name: Create temp serviceAccount.json
         run: echo "{}" > serviceAccount.json
       - run: npm ci
       - run: npm run build
-      - uses: FirebaseExtended/action-hosting-deploy@v0
-        with:
-          repoToken: '${{ secrets.GITHUB_TOKEN }}'
-          # See docs/tutorials/04-deploy.md for configuring these
-          projectId: devrelcon-ny-2024
-          firebaseServiceAccount: '${{ secrets.FIREBASE_SERVICE_ACCOUNT_DEVRELCON_NY_2024 }}'
+      # Hosting only: rules and functions are not part of a preview.
+      - name: Deploy to a preview channel
+        run: |
+          echo "$GCP_SA_KEY" > "$RUNNER_TEMP/sa.json"
+          GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json" npx firebase hosting:channel:deploy "pr-$PR_NUMBER" \
+            --project devrelcon-ny-2024 --expires 7d --json > "$RUNNER_TEMP/out.json"
+          rm "$RUNNER_TEMP/sa.json"
+          node -e 'const r=require(process.argv[1]).result;for(const s of Object.values(r))console.log("Preview: "+s.url)' "$RUNNER_TEMP/out.json" | tee -a "$GITHUB_STEP_SUMMARY"
+        env:
+          GCP_SA_KEY: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_DEVRELCON_NY_2024 }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}

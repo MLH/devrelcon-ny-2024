@@ -2,13 +2,30 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function isMLHAdmin() {
-      return request.auth != null && request.auth.token.email.matches('.*@majorleaguehacking[.]com$');
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.matches('.*@majorleaguehacking[.]com$');
     }
 
-    function validRating() {
-      return request.resource.data.contentRating >= 0 && request.resource.data.contentRating <= 5 &&
-        request.resource.data.styleRating >= 0 && request.resource.data.styleRating <= 5
-        && request.resource.data.comment.size() <= 256;
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function hasExactly(keys) {
+      return request.resource.data.keys().hasAll(keys)
+        && request.resource.data.keys().hasOnly(keys);
+    }
+
+    function isText(value, maxSize) {
+      return value is string && value.size() <= maxSize;
+    }
+
+    function isEmail(value) {
+      return isText(value, 254) && value.matches('^[^@ ]+@[^@ ]+[.][^@ ]+$');
+    }
+
+    function isRating(value) {
+      return value is number && value >= 0 && value <= 5;
     }
 
     match /blog/{post} {
@@ -22,8 +39,10 @@ service cloud.firestore {
       allow write: if isMLHAdmin();
     }
 
+    // Saved sessions: a map of session IDs to booleans.
     match /featuredSessions/{userId} {
-      allow read, write: if request.auth.uid == userId;
+      allow get, delete: if isOwner(userId);
+      allow create, update: if isOwner(userId) && request.resource.data.size() <= 500;
     }
 
     match /gallery/{photo} {
@@ -32,18 +51,21 @@ service cloud.firestore {
       allow write: if isMLHAdmin();
     }
 
+    // Push tokens for general notifications, keyed by the token, which only its device knows.
     match /notificationsSubscribers/{token} {
-      allow list: if false;
-
-      // Applies to document create requests
-      allow create;
-      allow update;
-      allow delete;
-      allow get;
+      allow get, delete;
+      allow create, update: if hasExactly(['value', 'updatedAt'])
+        && request.resource.data.value == true
+        && request.resource.data.updatedAt is timestamp;
     }
 
+    // The push tokens of a signed-in user's devices, for session reminders.
     match /notificationsUsers/{userId} {
-      allow read, write: if request.auth.uid == userId;
+      allow get, delete: if isOwner(userId);
+      allow create, update: if isOwner(userId)
+        && hasExactly(['tokens'])
+        && request.resource.data.tokens is map
+        && request.resource.data.tokens.size() <= 20;
     }
 
     match /partners/{groupId} {
@@ -63,15 +85,15 @@ service cloud.firestore {
       allow write: if isMLHAdmin();
     }
 
+    // Forms anyone can send. Only admins can read them back. The doc ID is derived from the
+    // email, so a resubmission is an update, which may not change the email.
     match /potentialPartners/{partnerId} {
-      allow delete: if false;
-
-      allow get;
-      allow list: if false;
-
-      // Applies to document create requests
-      //allow create;
-      allow write;
+      allow read: if isMLHAdmin();
+      allow create, update: if hasExactly(['email', 'fullName', 'companyName'])
+        && isEmail(request.resource.data.email)
+        && isText(request.resource.data.fullName, 100)
+        && isText(request.resource.data.companyName, 100)
+        && (resource == null || resource.data.email == request.resource.data.email);
     }
 
     match /previousSpeakers/{speaker} {
@@ -102,16 +124,22 @@ service cloud.firestore {
       allow list;
       allow write: if isMLHAdmin();
 
+      // A signed-in user's rating of a session, keyed by their user ID.
       match /feedback/{userId} {
-        allow read, delete: if request.auth.uid == userId;
-        allow write: if request.auth.uid == userId && validRating();
+        allow get, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && exists(/databases/$(database)/documents/sessions/$(session))
+          && hasExactly(['contentRating', 'styleRating', 'comment', 'userId'])
+          && request.resource.data.userId == userId
+          && isRating(request.resource.data.contentRating)
+          && isRating(request.resource.data.styleRating)
+          && isText(request.resource.data.comment, 256);
       }
     }
 
+    // "My feedback" queries every session's feedback by `userId`.
     match /{path=**}/feedback/{userId} {
-      allow read, delete: if request.auth.uid == userId;
-      allow list: if request.auth.uid == resource.data.userId;
-      allow write: if request.auth.uid == userId && resource.data.userId == userId && validRating();
+      allow list: if request.auth != null && resource.data.userId == request.auth.uid;
     }
 
     match /generatedSessions/{session} {
@@ -143,14 +171,12 @@ service cloud.firestore {
     }
 
     match /subscribers/{subscriberId} {
-      allow delete: if false;
-
-      allow get;
-      allow list: if false;
-
-      // Applies to document create requests
-      //allow create;
-      allow write;
+      allow read: if isMLHAdmin();
+      allow create, update: if hasExactly(['email', 'firstName', 'lastName'])
+        && isEmail(request.resource.data.email)
+        && isText(request.resource.data.firstName, 100)
+        && isText(request.resource.data.lastName, 100)
+        && (resource == null || resource.data.email == request.resource.data.email);
     }
 
     match /team/{teamId} {

@@ -41,7 +41,8 @@
     "start:emulators": "firebase emulators:start",
     "start:functions": "npm --prefix functions start",
     "start:rollup": "mkdir -p dist && rollup --config rollup.config.ts --configPlugin typescript --watch",
-    "test": "jest"
+    "test": "jest",
+    "test:rules": "firebase emulators:exec --only firestore --project demo-rules \"jest --selectProjects Firestore\""
   },
   "dependencies": {
     "@abraham/remotedata": "1.4.0",
@@ -70,6 +71,7 @@
     "@reduxjs/toolkit": "^2.11.2",
     "@shoelace-style/shoelace": "^2.20.1",
     "@vaadin/router": "^2.0.1",
+    "dompurify": "^3.5.2",
     "firebase": "^13.5.1",
     "firebase-functions": "^7.4.1",
     "lit": "^3.3.2",
@@ -96,7 +98,6 @@
     "@testing-library/dom": "^10.4.1",
     "@testing-library/jest-dom": "^6.9.1",
     "@types/jest": "^30.0.0",
-    "@types/jest-dev-server": "^5.0.3",
     "@types/marked": "^6.0.0",
     "@types/node": "^25.6.0",
     "@types/nunjucks": "^3.2.6",
@@ -118,7 +119,6 @@
     "firebase-tools": "^16.0.1",
     "globals": "^17.6.0",
     "jest": "^30.3.0",
-    "jest-dev-server": "^11.0.0",
     "jest-environment-jsdom": "^30.3.0",
     "nunjucks": "^3.2.4",
     "prettier": "3.8.3",
